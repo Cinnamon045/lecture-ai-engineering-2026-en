@@ -18,6 +18,7 @@ from app.config import (
     EMBEDDING_DIMENSIONS, EMBEDDING_MAX_TOKENS, EMBEDDING_MODEL,
     RAG_DB, RAG_DOCUMENT_IDS, RAG_SOURCE, RAG_TOP_K, RAG_TREE, get_api_key,
     RAG_GRAPH, GRAPH_START_K, GRAPH_HOPS, GRAPH_MAX_RESULTS,
+    RAG_NEIGHBOR_PAGES,
 )
 
 
@@ -126,8 +127,39 @@ def open_index(path: Path):
         db.close()
 
 
+# ---------------------------------------------------------------- Lecture 5 Implementation homework
+def add_neighbor_pages(hits: list[dict], window: int = RAG_NEIGHBOR_PAGES) -> list[dict]:
+    """Add up to `window` pages before/after each search hit.
+
+    Rules: stay inside the same document, never add a page twice,
+    keep the original hits first (best evidence at the start), neighbours after.
+    """
+    if window <= 0 or not hits:
+        return hits
+    pages = load_pages(RAG_SOURCE)                      # pages in document → section → page order
+    position = {page["page_id"]: i for i, page in enumerate(pages)}
+    seen = {hit["page_id"] for hit in hits}
+    neighbors = []
+    for hit in hits:
+        i = position.get(hit["page_id"])
+        if i is None:
+            continue
+        for offset in [d for k in range(1, window + 1) for d in (-k, k)]:   # -1, +1, (-2, +2, ...)
+            j = i + offset
+            if not 0 <= j < len(pages):
+                continue
+            page = pages[j]
+            if page["document_id"] != hit["document_id"]:   # don't cross into another document
+                continue
+            if page["page_id"] in seen:                     # no duplicates
+                continue
+            seen.add(page["page_id"])
+            neighbors.append({**page, "distance": None, "neighbor_of": hit["page_id"]})
+    return hits + neighbors
+
+
 def search(query: str) -> list[dict]:
-    """Embed the query and return up to RAG_TOP_K similar pages."""
+    """Embed the query and return up to RAG_TOP_K similar pages (plus neighbour pages if enabled)."""
     if not isinstance(query, str) or not query.strip():
         raise ValueError("The search query is empty.")
     with open_index(RAG_DB) as db:
@@ -140,7 +172,8 @@ def search(query: str) -> list[dict]:
                    vec_distance_cosine(embedding, ?) AS distance
             FROM chunks ORDER BY distance, page_id LIMIT ?
         """, (sqlite_vec.serialize_float32(vector), RAG_TOP_K))
-        return [dict(row) for row in rows]
+        hits = [dict(row) for row in rows]
+    return add_neighbor_pages(hits)
 
 
 def search_graph(query: str) -> dict:
@@ -213,4 +246,6 @@ if __name__ == "__main__":
         print(f"Section: {result['section']}")
         print(f"Title: {result['title']}")
         print(f"Page: {result.get('citation') or result['page']}")
+        if result.get("neighbor_of"):
+            print(f"(Added as a neighbour of {result['neighbor_of']})")
         print(f"\n{result['content']}")

@@ -20,6 +20,8 @@ RAG_GRAPH = ROOT / "data/rag_data/graph.json"
 RAG_DB = Path(os.getenv("AIE_RAG_DB", str(ROOT / "data/rag_data/index.sqlite3")))
 RAG_DOCUMENT_IDS = ("lec01-main", "lec02-main", "lec03-main")
 RAG_TOP_K = 5
+# Lecture 5 Implementation homework: pages before/after each search hit (0 = off)
+RAG_NEIGHBOR_PAGES = int(os.environ.get("AIE_RAG_NEIGHBORS", "0"))  # 0 = off, 1 = 1 page before/after
 GRAPH_START_K = 3
 GRAPH_HOPS = 2
 GRAPH_MAX_RESULTS = 10
