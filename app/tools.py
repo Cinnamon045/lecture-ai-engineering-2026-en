@@ -80,6 +80,43 @@ def get_lecture_summary(lecture: int) -> str:
         return f"Key points for Lecture {lecture:02d} are not available yet. Available sessions: {', '.join(available)}"
     return path.read_text(encoding="utf-8")
 
+
+QUIZ_MIN_QUESTIONS = 1
+QUIZ_MAX_QUESTIONS = 10
+
+
+def make_quiz(lecture: int, num_questions: int = 3) -> str:
+    """Make quiz questions from a session's key points.
+
+    Use when asked for a quiz, a test, or practice questions about a session,
+    such as "Make a quiz for Lecture 02".
+
+    lecture: the session number (an integer starting at 1).
+    num_questions: how many questions to make, from 1 to 10 (default 3).
+    """
+    if not QUIZ_MIN_QUESTIONS <= num_questions <= QUIZ_MAX_QUESTIONS:
+        return (
+            f"num_questions must be between {QUIZ_MIN_QUESTIONS} and {QUIZ_MAX_QUESTIONS}, "
+            f"but {num_questions} was given. Call again with a value in that range."
+        )
+
+    lectures_dir = DATA_DIR / "lectures"
+    path = lectures_dir / f"{lecture:02d}.md"
+    if not path.exists():
+        available = sorted(p.stem for p in lectures_dir.glob("*.md"))
+        return (
+            f"Key points for Lecture {lecture:02d} are not available yet. "
+            f"Available sessions: {', '.join(available)}"
+        )
+
+    key_points = path.read_text(encoding="utf-8")
+    return (
+        f"Write {num_questions} quiz questions on Lecture {lecture:02d}, using only the "
+        f"key points below. Give the answer after each question and name the section "
+        f"it comes from.\n\n"
+        f"--- Lecture {lecture:02d} key points ---\n{key_points}"
+    )
+
 def search_materials(query: str) -> str:
     """Search the main materials for Lectures 01–03 and return relevant page text, titles, and page numbers.
 
