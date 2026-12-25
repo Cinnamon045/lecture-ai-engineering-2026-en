@@ -71,7 +71,7 @@ Paste the filtered plan from STEP 3 item 5.
 
 ## Homework
 
-- Progress: Basic 
+- Progress: Basic, Implementation, Advanced 1 and 2
 
 - Work performed: first deployment and verification (exercise STEP 1–5), then mapped the
   architecture roles to deployed resources with `terraform state list`, determined the
@@ -441,22 +441,172 @@ File "/var/task/index.py" Line 297
 <!-- Redact IDs and emails. Use the redacted STEP 3 command for plan excerpts. -->
 
 - 2-1 criteria set before Green
+  Four acceptance criteria, fixed before Green was built: zero errors across the canary
+  run; warm mean latency no worse than twice the Blue control, i.e. about 1,140 ms,
+  excluding any invocation reporting `Init Duration`; `stopReason` always `end_turn` and
+  never `max_tokens`; and the answer a complete sentence describing LoRA. Blue control
+  measured first: warm mean 570 ms, range 385-1,246 ms, 33-44 output tokens,
+  `stopReason: end_turn` throughout.
+
 - 2-1 Green change
+
 - 2-1 final plan lines for alias, canary, switch and rollback
+  Alias: `aws_lambda_alias.live` created with `function_version =
+  coalesce(var.stable_version, aws_lambda_function.chat.version)`, the API Gateway
+  integration repointed to `aws_lambda_alias.live.invoke_arn` and
+  `aws_lambda_permission.api_gateway` given `qualifier = aws_lambda_alias.live.name`.
+  Canary: `stable_version` pinned and `canary_weight = 0.1`, which adds a
+  `routing_config` block with `additional_version_weights` through the `dynamic` block -
+  `0 to add, 1 to change, 0 to destroy`. Switch: `stable_version` moved to the new
+  version and `canary_weight` back to 0, which removes `routing_config` - again
+  `0 to add, 1 to change, 0 to destroy`. Rollback: `stable_version` returned to the
+  earlier version, the same single alias change.
+
+  Every one of these is alias-only. The function itself is untouched, which is why
+  rollback does not rebuild or redeploy code. A `lifecycle precondition` on the alias
+  blocks a canary whose `stable_version` equals the latest version, so a weighted alias
+  cannot be created that claims to split traffic while routing 100% to one version.
+
 - 2-1 canary counts by version and observed differences
+  Two rounds of 30 invocations, counting `ExecutedVersion`: 27 on version 1 and 3 on
+  version 2 in each round. A 10% weight over 30 calls gives an expected 3, so both rounds
+  landed on expectation. Routing is weighted per invocation rather than round-robin, so
+  the split is only approximate over small samples - worth noting before reading much into
+  a canary of this size.
+
 - 2-1 switch or rollback decision and reason
+
 - 2-1 rollback time
+
 - 2-1 drift after changing the alias outside Terraform and how you reconciled it
+  I changed the alias directly with `aws lambda update-alias`, moving `live` from version
+  2 to version 1 outside Terraform. The next `terraform plan` detected the drift and
+  proposed `2 -> 1` on `aws_lambda_alias.live.function_version`: Terraform read the real
+  state, compared it to the configuration, and proposed restoring the configured value.
+  Reconciled with `terraform apply`, after which a further plan reported `No changes`.
+
+  The lesson is that out-of-band changes are not lost, they are silently reverted at the
+  next apply. The configuration is the source of truth, so an emergency console fix that
+  is never written back into the code will be undone by whoever applies next.
+
 - 2-2 AI used and prompt
+  GitHub Copilot agent mode in VS Code (Codespaces), Manual permissions, with
+  `chat.tools.terminal.autoApprove` set to `{"terraform": false, "aws": false}` so every
+  terraform and aws command required explicit approval. The prompt specified: Blue =
+  version 3 (Nova Lite, `maxTokens` 512); Green = `maxTokens` 512 -> 16 in
+  `simplechat/lambda/index.py`; canary via `stable_version = "3"` and
+  `canary_weight = 0.1`; 30 invocations of the live alias counting `ExecutedVersion`; and
+  the same four acceptance criteria as 2-1. It required a stop for approval before
+  applying Green, before and after the canary, and before any switch or rollback. It
+  prohibited `terraform destroy`, state commands, force-unlock, AWS settings changes, and
+  account IDs, emails or tokens in reports.
+
 - 2-2 deployment report and decision
+  The agent edited `index.py` and `terraform.tfvars` (+3 -3 across two files), then
+  reported verbatim:
+
+  > Plan saved as `day7.tfplan`. Plan: 0 additions, 2 updates, 0 deletions; 35 resources
+  > unchanged. Affected resources: `aws_lambda_function.chat` and `aws_lambda_alias.live`.
+  > No replacements. Lambda: publish the Green code change (`maxTokens` 512 -> 16); the
+  > plan showed the new version as computed. Alias: keep Blue version 3 primary and route
+  > 10% to the new version.
+
+  Decision: approved. The two updates were exactly what the change required - the function
+  republishing with a new `source_code_hash`, and the alias gaining `routing_config`.
+  Nothing destroyed, nothing replaced, `stable_version` pinned to 3 as instructed. The
+  published version came out as 4.
+
 - 2-2 canary report and decision
+  The agent reported verbatim:
+
+  > Measured 30 invocations of the live alias with "What is LoRA in one sentence?"
+
+  | Version | Calls | Errors | Warm mean latency* | stopReason | Complete LoRA sentence |
+  |---|---|---|---|---|---|
+  | 3 (Blue) | 26 | 0 | 519.31 ms | `end_turn` (26/26) | 26/26 |
+  | 4 (Green) | 4 | 0 | 393.02 ms | `max_tokens` (4/4) | 0/4 |
+
+  > \* Excludes invocations with `Init Duration`; Blue had 25 warm samples and Green had
+  > 3. Green met the latency limit of 1,140 ms and had zero errors, but failed the
+  > no-truncation and complete-sentence criteria: all four answers were cut off.
+  > Recommendation: do not promote Green; disable the canary and route traffic back to
+  > version 3.
+
+  Decision: rollback approved. Green passed on errors and latency - it was in fact 24%
+  faster than Blue - but failed both quality criteria. I verified the claim against the
+  raw CloudWatch output rather than taking the agent's table on trust: all four version 4
+  responses show `"stopReason": "max_tokens"` with exactly 16 output tokens, and each
+  answer stops mid-phrase ("...that enables efficient", "...that allows large", "...is a
+  technique used in machine learning", "...that efficiently adapt"). Recomputing the warm
+  means from the same logs reproduced the agent's figures to two decimal places.
+
 - 2-2 switch report and decision
+  No switch. The agent reported verbatim:
+
+  > Plan: 0 additions, 1 update, 0 deletions; 36 resources unchanged. Affected resource:
+  > `aws_lambda_alias.live`, with no replacement. Routing change: retain version 3 as
+  > primary and remove the 10% weight to version 4. Version 4 remains published but
+  > receives no traffic.
+
+  Decision: rollback approved. The plan was alias-only, which is the property that makes
+  versioned rollback cheap - no rebuild, no package upload, one attribute changed. A
+  post-rollback invocation returned `ExecutedVersion` 3 with a complete LoRA sentence, and
+  ten further invocations returned `10 3`. The Green code change stays in `index.py` and
+  version 4 stays published, so a corrected attempt needs only a new publish, not a
+  revert.
+
 - 2-2 AI mistakes or rule violations and differences from 2-1
+  One explicit rule violation: the agent ran `terraform state list` despite the prompt
+  prohibiting state commands. It self-reported the violation afterwards and asked how to
+  proceed; I chose to continue with state commands avoided, and it complied for the rest
+  of the run. The command itself was read-only and harmless, but the approval gate had
+  fired and I approved it without reading it closely - the human check caught nothing, and
+  the agent's own disclosure is what surfaced it. The guardrail that held was the one with
+  a person in front of it; the one written only in the prompt did not.
+
+  One environment failure: the agent's first plan attempt failed because its shell had no
+  AWS credentials. It inherits my IAM permissions but not my shell state, so the
+  interactive SSO session was invisible to it until `AWS_PROFILE` was exported in
+  `~/.bashrc`. It applied nothing, explicitly declined to fall back on the stale saved
+  plan, and stopped to ask - the right failure mode.
+
+  What worked: all three checkpoint reports had the same shape - plan counts, affected
+  resources, whether anything was replaced, then the decision requested. That consistency
+  is what made them quick to check against the plan output, and it is what the structured
+  prompt bought.
+
+  Differences from 2-1: the agent reached the same decision I would have, on the same
+  evidence, in about six minutes against roughly an hour by hand. Its arithmetic was
+  correct, it excluded cold starts and footnoted that it had, and it led its report with
+  the quality failure rather than the favourable latency number.
+
+  The real difference is in what the metrics alone would have shown a less careful
+  reviewer: zero errors and a 24% latency improvement. Had the acceptance criteria been
+  written as "no 5xx and latency within budget" - which is how most deployment gates are
+  actually written - both the agent and I would have promoted a build that truncates every
+  answer. The criteria did the work, not the reviewer and not the agent. Delegating the
+  execution was safe here because the thing that catches a bad deploy was decided before
+  the agent was given the task.
 
 ## Cleanup
 
 <!-- Complete and push when done with AWS. If continuing beyond the deadline, record the planned cleanup date and update this section afterward. -->
 
 - Cleanup status (done / scheduled, with date)
+  Done, 2026-12-25. All resources destroyed, the state bucket deleted, and the Secrets
+  Manager secret holding the Gemini API key removed separately with
+  `aws secretsmanager delete-secret --force-delete-without-recovery` — it was created
+  outside Terraform, so `destroy` did not remove it. Verified afterward that queries for
+  Lambda functions, CloudFront distributions, S3 buckets, Secrets Manager secrets,
+  Cognito user pools and API Gateway REST APIs matching this project all returned empty.
+
 - Final `terraform destroy` line
+  `Destroy complete! Resources: 37 destroyed.`
+  (36 from the original stack plus `aws_lambda_alias.live` added in Advanced 2.
+  `aws_cloudfront_distribution.website` took 3m17s; everything else finished in seconds.)
+
 - Final state bucket deletion line (redact the account ID)
+  `State bucket : simplechat-tfstate-<ACCOUNT_ID>-us-east-1`
+  `State contains no managed resources.`
+  Deleted via `./scripts/delete-state-bucket.sh`; `aws s3 ls` afterwards shows no tfstate
+  bucket remaining.
