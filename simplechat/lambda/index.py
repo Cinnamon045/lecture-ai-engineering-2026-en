@@ -6,6 +6,7 @@ import re  # Import regular expressions.
 from datetime import datetime, timedelta, timezone
 from botocore.config import Config
 from botocore.exceptions import ClientError
+import gemini
 
 
 # Extract the region from the Lambda context.
@@ -172,6 +173,19 @@ def lambda_handler(event, context):
             "role": "user",
             "content": message
         })
+
+        # Advanced 1: a gemini- model name routes to the Gemini API instead.
+        if MODEL_ID.startswith("gemini"):
+            print("Using provider: gemini")
+            assistant_response = gemini.call(messages, MODEL_ID, 512, 0.7, 0.9)
+            messages.append({"role": "assistant", "content": assistant_response})
+            return make_response(200, {
+                "success": True,
+                "response": assistant_response,
+                "conversationHistory": messages
+            })
+
+        print("Using provider: bedrock")
 
         # Build the request payload for Nova Lite.
         # Include the conversation history.

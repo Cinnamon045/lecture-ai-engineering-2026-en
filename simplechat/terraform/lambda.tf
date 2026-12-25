@@ -17,6 +17,14 @@ data "aws_iam_policy_document" "lambda_assume_role" {
   }
 }
 
+# Read only the metadata of the Gemini secret. The value stays out of Terraform
+# state: a aws_secretsmanager_secret_version resource would store it in plaintext
+# even with sensitive = true. Created outside Terraform with the AWS CLI.
+data "aws_secretsmanager_secret" "gemini_api_key" {
+  count = var.gemini_secret_name == "" ? 0 : 1
+  name  = var.gemini_secret_name
+}
+
 resource "aws_iam_role" "chat_lambda" {
   name               = "${var.project_name}-chat-lambda-role"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
@@ -44,6 +52,15 @@ data "aws_iam_policy_document" "chat_lambda_bedrock" {
     content {
       actions   = ["sts:AssumeRole"]
       resources = [statement.value]
+    }
+  }
+
+  # Read the Gemini API key, scoped to that one secret.
+  dynamic "statement" {
+    for_each = data.aws_secretsmanager_secret.gemini_api_key
+    content {
+      actions   = ["secretsmanager:GetSecretValue"]
+      resources = [statement.value.arn]
     }
   }
 }
@@ -85,6 +102,7 @@ resource "aws_lambda_function" "chat" {
     variables = {
       MODEL_ID                = var.model_id
       SHARED_BEDROCK_ROLE_ARN = var.shared_bedrock_role_arn
+      GEMINI_SECRET_ARN       = try(data.aws_secretsmanager_secret.gemini_api_key[0].arn, "")
     }
   }
 

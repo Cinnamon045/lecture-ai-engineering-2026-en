@@ -1,3 +1,10 @@
+
+variable "gemini_secret_name" {
+  description = "Secrets Manager secret holding the Gemini API key. Empty disables the Gemini path."
+  type        = string
+  default     = ""
+}
+
 variable "aws_region" {
   description = "AWS region for the deployment"
   type        = string
@@ -47,7 +54,7 @@ variable "project_name" {
 }
 
 variable "model_id" {
-  description = "Bedrock model ID invoked by Lambda (inference profile ID)"
+  description = "Model invoked by Lambda. A gemini- prefix selects the Gemini API; otherwise a Bedrock inference profile ID."
   type        = string
   default     = "us.amazon.nova-lite-v1:0"
 }
