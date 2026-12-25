@@ -69,8 +69,6 @@ Paste the filtered plan from STEP 3 item 5.
 
 <!-- Proceed in order and submit what you complete. -->
 
-## Homework
-
 - Progress: Basic, Implementation, Advanced 1 and 2
 
 - Work performed: first deployment and verification (exercise STEP 1–5), then mapped the
