@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import FunctionModel
 
@@ -105,3 +107,28 @@ def test_primary_citation_with_a_linked_translation():
     citation = 'Lecture 2 · Japanese source p. 52 · translated PDF p.75'
     match = gate.CITATION.search(citation)
     assert (int(match["lecture"]), int(match["page"])) == (2, 52)
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ("Lecture 2 · PDF p.52", True),
+    ("Lecture 2 · PDF p.99", False),                          # page was never retrieved
+    ("Lecture 3 · PDF p.52", False),                          # right page number, wrong lecture
+    ("Lecture 2 · translated PDF p.51, p.52", True),
+    ("Lecture 2 · translated PDF p.51, p.99", False),         # invented page later in the list
+    ("Lecture 2 · PDF p.51 and p.99", False),
+    ("Lecture 2 · PDF p.51-52", True),
+    ("Lecture 2 · PDF p.51-53", False),                       # p.53 is inside the range
+    ("Lecture 2 · PDF p.52. Lecture 2 · PDF p.99", False),    # two separate citations
+    ("Lecture 2 · Japanese source p.52 · corresponding translated PDF p.75", True),  # one page, two labels
+    ("Lecture 2 · PDF p.52, 3 examples follow", True),        # 3 is not a page
+])
+def test_cited_pages_must_be_retrieved(answer, expected):
+    checks = gate.check_answer(answer, ["search_materials"], [], 2, {(2, 51), (2, 52)})
+    assert checks["cited_pages_retrieved"] is expected
+
+
+def test_case_fails_with_invented_page(monkeypatch):
+    monkeypatch.setattr("app.retrieval.search", lambda *args, **kwargs: [HIT])
+    r = gate.run_case(agent_module.agent, CASE, fake_model("Freeze the base weights. (Lecture 2 · translated PDF, p. 99)"))
+    assert r["checks"]["citation"] and r["checks"]["expected_lecture"]
+    assert not r["checks"]["cited_pages_retrieved"] and not r["passed"]

@@ -16,9 +16,16 @@
 
 ## Homework
 
-<!-- Complete one level. -->
-
-- Level (Basic / Implementation / Advanced):
+- Level (Basic / Implementation / Advanced): Implementation
 - What you did:
+  - Added a rule, cited_pages_retrieved (shown as "Cited pages"), to check_answer in app/gate.py. It passes only if every (lecture, page) pair cited in the answer is among the pages returned by search.
+  - Added extract_cited_pages, because the existing CITATION regex captures only the first page. It also reads lists (p.51, p.52) and ranges (p.51-52).
+  - Added 12 test cases to tests/test_gate.py. I used an AI tool to write the code and tests, then ran and checked them myself.
 - Results:
+  - With only page 52 retrieved, the rule returned True for p.52 and False for p.99. For p.99, the four original rules all passed, so only the new rule caught the invented page.
+  - All 42 tests passed. The full gate (run name: new-rule) passed 3 of 3 cases in two separate runs, both with exit code 0.
 - Notes or questions:
+  - The rule checks that a cited page was retrieved, not that the page supports the claim. That needs LLM-based or human grading.
+  - It misses a bare number in a list. "p.52, 99" returned True even though page 99 was not retrieved.
+  - Some pages have two numbers. Lecture 2 page 52 is also translated PDF p.75, and the rule compares only the first number, so citing only p.75 returned False.
+  - Adding a rule changes the grader, so pass_rate from this run is not strictly comparable with the earlier runs.
