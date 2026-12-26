@@ -34,7 +34,11 @@ EXPERIMENT = "lec08-gate"
 
 # Match the citation supplied by the localized DB, or the plain Lecture N / PDF p.N fallback.
 CITATION = re.compile('(?i)\\bLecture\\s+(?P<lecture>\\d+)\\s*[·•,:–-]?\\s*(?:(?:translated\\ PDF|Japanese\\ source|PDF)\\s*[,،:]?\\s*)?(?:p(?:age)?\\.?)\\s*(?P<page>\\d+)')
-CHECK_NAMES = {'citation': 'Citation', 'searched': 'Search', 'no_search_error': 'No search error', 'expected_lecture': 'Expected lecture'}
+# CITATION captures only the first page. These match what may follow it: "-53" (range) or ", p.52" (list).
+PAGE_RANGE = re.compile(r'(?i)\s*[-–]\s*(?:p\.?\s*)?(?P<page>\d+)')
+NEXT_PAGE = re.compile(r'(?i)\s*(?:,\s*and|,|;|and|&)\s*(?:(?:translated PDF|Japanese source|PDF)\s*,?\s*)?p(?:age)?\.?\s*(?P<page>\d+)')
+CHECK_NAMES = {'citation': 'Citation', 'searched': 'Search', 'no_search_error': 'No search error', 'expected_lecture': 'Expected lecture',
+               'cited_pages_retrieved': 'Cited pages'}
 
 # Inputs that determine an answer, mapped to the fields recorded in an MLflow run.
 CATEGORIES = {
@@ -150,6 +154,24 @@ def stage0(current: dict, baseline: dict | None) -> bool:
 
 
 # ---------------------------------------------------------------- Stage 1
+def extract_cited_pages(answer: str) -> set[tuple[int, int]]:
+    """Return every (lecture, page) pair cited in the answer, including lists such as p.51, p.52."""
+    pages = set()
+    for match in CITATION.finditer(answer):
+        lecture, page = int(match["lecture"]), int(match["page"])
+        pages.add((lecture, page))
+        position = match.end()
+        while True:
+            if more := PAGE_RANGE.match(answer, position):
+                pages.update((lecture, n) for n in range(page, int(more["page"]) + 1))
+            elif more := NEXT_PAGE.match(answer, position):
+                pages.add((lecture, int(more["page"])))
+            else:
+                break
+            page, position = int(more["page"]), more.end()
+    return pages
+
+
 def check_answer(answer: str, called: list[str], search_errors: list[str], expect_lecture: int,
                  retrieved: set[tuple[int, int]]) -> dict:
     """Evaluate each rule without calling an LLM.
@@ -157,12 +179,14 @@ def check_answer(answer: str, called: list[str], search_errors: list[str], expec
     retrieved contains pairs of (lecture, cited page) returned by search.
     """
     cited = {int(match["lecture"]) for match in CITATION.finditer(answer)}
-    # TODO(Lecture 08 implementation): Check that cited pages are in retrieved.
+    cited_pages = extract_cited_pages(answer)
     return {
         "citation": bool(cited),
         "searched": "search_materials" in called,
         "no_search_error": not search_errors,
         "expected_lecture": expect_lecture in cited,
+        # True when nothing is cited; the "citation" rule already fails that answer.
+        "cited_pages_retrieved": cited_pages <= retrieved,
     }
 
 
