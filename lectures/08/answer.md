@@ -17,7 +17,7 @@
 ## Homework
 
 - Level (Basic / Implementation / Advanced): Implementation
-- What i did:
+- What I did:
   - Added a rule, cited_pages_retrieved (shown as "Cited pages"), to check_answer in app/gate.py. It passes only if every (lecture, page) pair cited in the answer is among the pages returned by search.
   - Added extract_cited_pages, because the existing CITATION regex captures only the first page. It also reads lists (p.51, p.52) and ranges (p.51-52).
   - Added 12 test cases to tests/test_gate.py. I used an AI tool to write the code and tests, then ran and checked them myself.
@@ -32,7 +32,7 @@
 
 - Level (Basic / Implementation / Advanced): Advanced
 
-- What i did:
+- What I did:
   - Added .github/workflows/gate.yml so the gate runs on every PR, with GEMINI_API_KEY stored as an Actions secret.
   - Opened a test PR (lec08-gate-test into lec08) that deleted the citation instruction, then reverted it. I closed the PR without merging.
 - Results:
